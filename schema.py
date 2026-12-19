@@ -1,14 +1,25 @@
 """English field schema and non-destructive compatibility with pre-0.6 layers."""
-LEGACY={'code':'codice','caption':'Didascalia'}
+LEGACY = {'code': ('codice',), 'caption': ('Didascalia',),
+          'photo_path': ('photo',), 'photo_filename': ('photo_file',),
+          'descrizione': ('descrizion',)}
+SHORT_NAMES = {'photo_filename': 'photo_file', 'descrizione': 'descrizion'}
 
 
-def field_name(owner,name):
-    if not hasattr(owner,'fields'):
-        return LEGACY.get(name) if LEGACY.get(name) in owner and name not in owner else name
-    fields=owner.fields()
-    if fields.indexFromName(name)>=0:return name
-    legacy=LEGACY.get(name)
-    return legacy if legacy and fields.indexFromName(legacy)>=0 else name
+def field_name(owner, name):
+    name = 'photo_path' if name == 'photo' else name
+    candidates = (name, *LEGACY.get(name, ()))
+    if not hasattr(owner, 'fields'):
+        return next((candidate for candidate in candidates if candidate in owner), name)
+    fields = owner.fields()
+    return next((candidate for candidate in candidates
+                 if fields.indexFromName(candidate) >= 0), name)
+
+
+def storage_field_name(layer, name):
+    if layer.source().split('|')[0].lower().endswith('.shp'):
+        return SHORT_NAMES.get(name, name)
+    return name
+
 
 
 def caption_length(driver=''):
@@ -21,9 +32,13 @@ def preferred_names(names):
 
 
 def configure_table(layer):
-    for key,label in [('code','Code'),('caption','Caption'),('distGPS','distGPS')]:
+    for key,label in [('code','Code'),('caption','Caption'),('distGPS','distGPS'),
+                      ('photo_path','photo_path'),('photo_filename','photo_filename'),
+                      ('descrizione','descrizione')]:
         idx=layer.fields().indexFromName(field_name(layer,key))
         if idx>=0:layer.setFieldAlias(idx,label)
+    from .layout_selection import configure
+    configure(layer)
     config=layer.attributeTableConfig()
     config.update(layer.fields())
     columns=config.columns()

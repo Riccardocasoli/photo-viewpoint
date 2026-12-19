@@ -31,3 +31,43 @@ def resolve_photo(reference, project_file='', layer_source=''):
             base = Path(source).parent
         path = base / path
     return path, None
+
+
+def photo_filename(reference):
+    """Filename only, including URLs and Windows paths on other platforms."""
+    if not isinstance(reference, str) or not reference.strip():
+        return ''
+    reference = reference.strip()
+    parsed = urlparse(reference)
+    path = unquote(parsed.path) if parsed.scheme.lower() in ('file', 'http', 'https') else reference
+    return path.replace('\\', '/').rsplit('/', 1)[-1]
+
+
+def storage_reference(reference, mode, project_file='', layer_source=''):
+    """Convert a new link without changing the existing file or other records."""
+    import os
+    if mode not in ('absolute', 'relative'):
+        raise ValueError('Unknown photo path mode.')
+    if not isinstance(reference, str) or not reference.strip():
+        return ''
+    # Web links are not local paths and must remain URLs in either mode.
+    if urlparse(reference.strip()).scheme.lower() in ('http', 'https'):
+        return reference.strip()
+    if mode == 'relative' and (not project_file or '://' in project_file):
+        raise ValueError(tr('Save the QGIS project to a local file before storing relative photo paths.'))
+    path, remote = resolve_photo(reference, project_file, layer_source)
+    if remote:
+        return remote
+    # A pasted Windows path is not a relative path on macOS/Linux.
+    text = str(path)
+    original = reference.strip()
+    if os.name != 'nt' and len(original) >= 3 and original[0].isalpha() and original[1] == ':' and original[2] in ('/', '\\'):
+        raise ValueError(tr('This is a Windows path. Choose the image from its location on this computer.'))
+    absolute = os.path.abspath(text)
+    if mode == 'absolute':
+        return str(Path(absolute))
+    try:
+        relative = os.path.relpath(absolute, str(Path(project_file).parent))
+    except ValueError as error:
+        raise ValueError(tr('The photo and project must be on the same drive to store a relative path.')) from error
+    return Path(relative).as_posix()

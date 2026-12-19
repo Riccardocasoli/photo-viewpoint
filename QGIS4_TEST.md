@@ -1,45 +1,64 @@
-# Collaudo di Photo viewpoint 0.7.6
+# Collaudo Photo viewpoint 0.9.8 — stabile
 
-Questa è una versione sperimentale. Le prove automatiche sono passate su
-QGIS 3.40.6 / Qt 5.15.15; la 0.7.0 è stata collaudata su QGIS 4.2.3. Le novità della 0.7.6 vanno ricontrollate su QGIS 4.
+Il manutentore riferisce il completamento positivo del collaudo su QGIS 3.44.19
+e su un’installazione QGIS 4.x. La checklist resta disponibile per le regressioni.
 
-1. In QGIS 4 usa un nuovo profilo utente e una copia del progetto di prova.
-2. Da **Plugin → Gestisci e installa plugin → Installa da ZIP**, seleziona
-   `prese_fotografiche_v0.7.6.zip` senza estrarlo. Abilita Photo viewpoint.
-3. Crea un layer in un CRS proiettato in metri, ad esempio EPSG:32632 se
-   adatto alla zona. Prova un layer temporaneo e uno persistente.
-4. Crea una presa con tre clic, assegna una foto, verifica l'anteprima,
-   modifica la presa e prova annulla/ripristina. Salva e riapri il progetto.
-5. Importa una foto con GPS e una senza GPS; posiziona la seconda a mano.
-   Sposta la prima e verifica che `distGPS` si aggiorni.
-6. Nel layout di stampa apri **Layout Photos** dalla sua barra o dal menu **Layout → Layout Photos**. Genera un
-   richiamo, sposta e ridimensiona il riquadro e premi Generate / Update senza
-   usare il salvataggio nel layer. Verifica che misure e posizione restino.
-   Salva nel layer, elimina il riquadro e rigenera per verificare il recupero.
-   Salva il progetto, riaprilo e ripeti l'aggiornamento.
-7. Seleziona il layer delle prese, senza attivare Photo preview. Fermati sopra una presa con
-   foto locale; muovi il puntatore di qualche pixel sullo stesso punto e verifica
-   che resti visibile. Attendi due secondi e verifica che non compaia un secondo
-   fumetto. Allontanati dalla presa, poi prova l’apertura al clic con Photo preview.
-8. Nel layout scegli solo Caption, poi prova un secondo campo, cambiane l'ordine
-   e imposta carattere, colore, allineamento e sfondo semitrasparente. Salva e
-   riapri il progetto; verifica che le scelte siano riproposte. Prova anche
-   a deselezionare tutti i campi per non mostrare alcuna didascalia.
-9. Se qualcosa fallisce, annota versione QGIS/Qt, sistema operativo,
-   azione eseguita e messaggio Python dalla scheda dei log.
+Usa una copia del progetto e dei dati. Salva le modifiche e riavvia QGIS dopo
+aver installato lo ZIP interno senza estrarlo.
 
-## Per chi sviluppa
+1. Verifica che la toolbar principale abbia soltanto tre pulsanti.
+2. In Gestisci layer viewpoint scegli un layer esistente, poi crea un GeoPackage.
+3. Importa una cartella senza sottocartelle e poi, su un altro layer di prova,
+   con sottocartelle. Verifica l’elenco prima della conferma.
+4. Prova immagini JPEG con titolo EXIF, XMP o IPTC; verifica Titolo.
+5. Modifica un titolo e una caption, poi Leggi/aggiorna metadati: i valori
+   devono restare con Completa solo i vuoti. Prova la sovrascrittura confermata.
+6. Configura la scheda info del layer. Usa Ottieni informazioni; apri il modulo
+   dal risultato o attiva l’apertura automatica per singolo risultato.
+7. Controlla tutti i gruppi di campi, zoom +/−, 1:1, Adatta e pan dell’immagine.
+8. In modifica cambia una foto; annulla il modulo e verifica che non sia salvata.
+   Ripeti e conferma con i comandi nativi del modulo, poi salva il layer.
+9. Verifica un progetto precedente con photo, uno Shapefile e un layout esistente.
+10. Salva il progetto, riavvia QGIS e verifica che il modulo funzioni ancora.
 
-Con i sorgenti disponibili come pacchetto `prese_fotografiche`, nella
-console Python di QGIS eseguire:
+Il modulo usa un hook Python dell’ambiente del plugin, non macro nel progetto.
+Il plugin deve essere abilitato. Una UI personalizzata preesistente non è
+sovrascritta senza conferma dal gestore. Titoli solo nei file .xmp esterni,
+XMP esteso e XMP dei PNG non sono coperti da questa versione.
 
-```python
-from prese_fotografiche.tools.smoke_desktop import run
-run(iface)
-```
+Regressione 0.9.8: apri la tabella attributi di un layer vuoto e di un layer
+precedente con campo photo. Passa dalla vista tabella al modulo, seleziona e
+deseleziona le righe. Non devono comparire KeyError e immagini di righe precedenti.
 
-I test non sono inclusi nello ZIP destinato al catalogo. Dal repository
-generare lo ZIP con `python tools/package.py --release`. Dopo il collaudo
-QGIS 4, aggiornare prima i sorgenti GitHub e preparare la versione pubblica.
+Riparazione del collegamento salvato (0.9.8): dopo il riavvio del plugin seleziona
+il layer nel gestore e premi Configura scheda info viewpoint, poi salva il progetto.
+Riapri progetto e tabella: la funzione deve essere importata dal modulo
+prese_fotografiche.viewpoint_form, senza dipendere da alias in qgis.utils.
 
-Verifica la lingua anche dopo un riavvio di QGIS: italiano se impostato, inglese altrimenti. Apri ciascun manuale HTML in un browser e controlla icone e schermate.
+Percorsi 0.9.8: con un progetto salvato importa foto da file e cartella scegliendo
+prima Relativo, poi Assoluto. Verifica photo_path/photo (Foto/nome.jpg oppure
+percorso completo), anteprime e metadati. Prova anche inserimento manuale e
+Cambia immagine. Senza progetto salvato, Relativo deve richiedere il salvataggio.
+Sposta una copia del progetto insieme alla cartella Foto e verifica le immagini.
+
+## 0.9.8 additions
+
+- Review then cancel EXIF backfill: no changes or backup. Confirm one local JPEG/TIFF; inspect GPS, true-north direction, title/description and unique backup; verify no FOV or UserComment write. Test repeated run, missing file, shared link and cancellation.
+- Compare pixel content and unrelated metadata; restore a backup manually on a disposable photo.
+- Choose individual/all/no layout photos, save layer edits and reopen. Check map points remain visible.
+- Apply transparent frame/background and multi-layer dashed leader; update and reopen the project. Verify settings persist and unrelated items remain unchanged.
+
+## 0.9.8 native dialog and rendered checks
+
+- In a print layout with generated photos, click frame color. Confirm the modal color/opacity window opens; choose an opaque red and 1 mm width.
+- Choose an opaque yellow caption background independently of photo background; click Apply. Verify immediately on canvas and export, without Generate / Update.
+- Click Edit line; confirm the full QGIS symbol editor opens and changes color, width, dash and symbol layers. Cancel discards changes.
+- Generate / Update and reopen project: verify styles and original photo frame positions/sizes persist.
+- Change caption background from the main caption controls; Generate / Update must honor the new value.
+
+## 0.9.8 corrections
+
+- Edit a line using the actual color, width and dash controls in QGIS; confirm with OK and inspect the layout without outer Apply.
+- Close the frame dialog, update and reopen the project: confirmed line settings must remain. Cancel the native editor after changing its controls: prior settings remain.
+- Verify every tagged leader changes, including duplicated/orphan leaders.
+- Verify selection columns include title/description, long-text tooltips, legacy Shapefile names and empty/missing fields, without changing checkbox associations.

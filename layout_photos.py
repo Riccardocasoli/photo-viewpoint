@@ -157,7 +157,7 @@ def save_positions(layout, map_item, layer):
 
 def compatible(layer):
     return (isinstance(layer, QgsVectorLayer) and layer.wkbType() == WKB_POINT
-            and all(layer.fields().indexFromName(field_name(layer,n)) >= 0 for n in ('photo', 'code')))
+            and all(layer.fields().indexFromName(field_name(layer,n)) >= 0 for n in ('photo_path', 'code')))
 
 
 def generate(layout, map_item, layer, width, height, margin, gap, caption_options=None):
@@ -180,6 +180,12 @@ def generate(layout, map_item, layer, width, height, margin, gap, caption_option
     tx = QgsCoordinateTransform(layer.crs(), map_item.crs(), QgsProject.instance())
     records, skipped = [], []
     key = map_item.uuid()
+    from .layout_selection import included
+    from .layout_style import load_style, apply_style
+    photo_style = load_style(map_item, layer)
+    if photo_style and 'background' in caption_options:
+        photo_style['caption_background']=caption_options['background']
+    excluded = 0
     old = [item for item in layout.items() if isinstance(item, QgsLayoutItem)
            and item.customProperty(TAG, '') == key
            and item.customProperty(LAYER, '') == layer.id()]
@@ -196,8 +202,11 @@ def generate(layout, map_item, layer, width, height, margin, gap, caption_option
         local = map_item.mapToItemCoords(QPointF(point.x(), point.y()))
         if not map_item.rect().contains(local):
             continue
+        if not included(feature):
+            excluded += 1
+            continue
         code = str(feature[field_name(feature, 'code')])
-        value = feature['photo']
+        value = feature[field_name(feature, 'photo_path')]
         try:
             path, remote = resolve_photo(value if isinstance(value, str) else '',
                 QgsProject.instance().fileName(), layer.source())
@@ -242,7 +251,7 @@ def generate(layout, map_item, layer, width, height, margin, gap, caption_option
                 except (TypeError, ValueError):
                     logging.getLogger(__name__).debug('No saved photo position')
         records.append(record)
-    if not records:
+    if not records and (skipped or not excluded):
         raise ValueError(tr('Nessuna presa con immagine locale disponibile nell’inquadratura.\n') + '\n'.join(skipped[:8]))
     def rect_tuple(rect):
         return rect.left(), rect.top(), rect.right(), rect.bottom()
@@ -288,6 +297,7 @@ def generate(layout, map_item, layer, width, height, margin, gap, caption_option
             caption.attemptMove(QgsLayoutPoint(x,y+h))
             caption.attemptResize(QgsLayoutSize(w,caption_height(caption,w)))
             caption.setZValue(base_z+3)
+            apply_style(picture, line, photo_style, caption)
             connect_picture(map_item,layer,record['fid'],picture,line,caption)
             update_link(map_item,layer,record['fid'],picture,line,caption)
         # The old generation remains intact until all new items have been built.
@@ -299,6 +309,9 @@ def generate(layout, map_item, layer, width, height, margin, gap, caption_option
         raise
     finally:
         undo.endMacro()
+    if photo_style:
+        from .layout_style import KEY
+        map_item.setCustomProperty(KEY+layer.id(),json.dumps(photo_style))
     layout.refresh()
     return len(positions), skipped
 
@@ -335,6 +348,10 @@ class LayoutPhotosDialog(QDialog):
                             (tr('Margine iniziale pagina (mm):'),self.margin),(tr('Distanza iniziale fra foto (mm):'),self.gap)]:
             form.addRow(name,widget)
         outer.addLayout(form)
+        choose = QPushButton(tr('Choose photos for layout'),self)
+        choose.clicked.connect(self.choose_photos); outer.addWidget(choose)
+        style = QPushButton(tr('Photo frame and leader style'),self)
+        style.clicked.connect(self.choose_style); outer.addWidget(style)
         self.caption_controls = CaptionControls(self)
         outer.addWidget(self.caption_controls)
         save = QPushButton(tr('Save frame positions and sizes to layer'),self)
@@ -351,6 +368,24 @@ class LayoutPhotosDialog(QDialog):
         self.layers.currentIndexChanged.connect(self.load_caption_options)
         self.populate_maps()
         self.load_caption_options()
+
+    def choose_photos(self):
+        layer = QgsProject.instance().mapLayer(self.layers.currentData() or '')
+        if layer:
+            from .layout_selection import LayoutSelection
+            LayoutSelection(layer,self).exec()
+
+    def choose_style(self):
+        layer = QgsProject.instance().mapLayer(self.layers.currentData() or '')
+        index = self.maps.currentIndex()
+        if layer and index >= 0:
+            from .layout_style import LayoutStyle
+            dialog=LayoutStyle(self.map_objects[index],layer,self,self.caption_controls.values())
+            if dialog.exec()==QDialog.DialogCode.Accepted:
+                from .layout_style import load_style
+                style=load_style(self.map_objects[index],layer)
+                if 'caption_background' in style:
+                    self.caption_controls.set_color('background',QColor(style['caption_background']))
 
     def load_caption_options(self, *args):
         layer = QgsProject.instance().mapLayer(self.layers.currentData() or '')

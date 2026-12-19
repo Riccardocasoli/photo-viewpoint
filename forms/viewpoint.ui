@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ViewpointForm</class>
+ <widget class="QWidget" name="ViewpointForm">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>1100</width><height>680</height></rect></property>
+  <layout class="QVBoxLayout" name="mainLayout">
+   <item><widget class="QSplitter" name="contentSplitter">
+    <property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property>
+    <widget class="QTabWidget" name="dataTabs"><!--ATTRIBUTE_TABS--></widget>
+    <widget class="QWidget" name="photoPanel">
+     <layout class="QVBoxLayout" name="photoLayout">
+      <item><widget class="QLabel" name="photoHeading"><property name="text"><string>Photograph</string></property></widget></item>
+      <item><widget class="QGraphicsView" name="imageView"><property name="minimumSize"><size><width>300</width><height>260</height></size></property></widget></item>
+      <item><layout class="QHBoxLayout" name="zoomRow">
+       <item><widget class="QPushButton" name="zoomIn"><property name="text"><string>+</string></property></widget></item>
+       <item><widget class="QPushButton" name="zoomOut"><property name="text"><string>−</string></property></widget></item>
+       <item><widget class="QPushButton" name="actualSize"><property name="text"><string>1:1</string></property></widget></item>
+       <item><widget class="QPushButton" name="fitImage"><property name="text"><string>Fit</string></property></widget></item>
+      </layout></item>
+      <item><widget class="QLabel" name="imagePath"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+      <item><widget class="QLabel" name="panHint"><property name="text"><string>Drag the image to pan. Use + / − to zoom.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+      <item><layout class="QHBoxLayout" name="photoButtons">
+       <item><widget class="QPushButton" name="openImage"><property name="text"><string>Open image</string></property></widget></item>
+       <item><widget class="QPushButton" name="openFolder"><property name="text"><string>Open folder</string></property></widget></item>
+       <item><widget class="QPushButton" name="changeImage"><property name="text"><string>Change image</string></property></widget></item>
+       <item><widget class="QPushButton" name="closePhoto"><property name="text"><string>Close</string></property></widget></item>
+      </layout></item>
+     </layout>
+    </widget>
+   </widget></item>
+   <item><widget class="QDialogButtonBox" name="buttonBox"><property name="standardButtons"><set>QDialogButtonBox::StandardButton::Cancel|QDialogButtonBox::StandardButton::Ok</set></property></widget></item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

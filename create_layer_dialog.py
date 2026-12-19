@@ -1,5 +1,6 @@
 """Layer creation with an explicit CRS and a new dataset or temporary storage."""
 from .i18n import tr
+from .schema import field_name, configure_table
 from pathlib import Path
 from .compat import DISTANCE_METRES
 from qgis.PyQt.QtCore import QStandardPaths
@@ -33,8 +34,9 @@ def write_dataset(source,name,driver,path):
     uri=filename+('|layername='+table if driver in ('GPKG','SQLite') else '')
     layer=QgsVectorLayer(uri,name,'ogr')
     if not layer.isValid():raise ValueError(tr('The new dataset could not be opened: ')+filename)
-    missing=[field.name() for field in source.fields() if layer.fields().indexFromName(field.name())<0]
+    missing=[field.name() for field in source.fields() if layer.fields().indexFromName(field_name(layer, field.name()))<0]
     if missing:raise ValueError(tr('The output format did not preserve these fields: ')+', '.join(missing))
+    configure_table(layer)
     return layer
 
 

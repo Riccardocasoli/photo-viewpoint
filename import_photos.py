@@ -9,7 +9,9 @@ from qgis.PyQt.QtWidgets import (QDialog,QVBoxLayout,QLabel,QTableWidget,QTableW
 from qgis.core import QgsFeature,QgsGeometry,QgsPointXY
 from qgis.gui import QgsMapTool
 from .i18n import tr
-from .photo_metadata import add_metadata_fields,photo_metadata,grid_azimuth
+from .photo_metadata import add_metadata_fields,photo_metadata,grid_azimuth,apply_photo_values
+from .pending_preview import PendingPreview
+from .path_policy import PathPolicy
 from .import_utils import gps_position,gps_distance,unique_code
 
 
@@ -28,11 +30,11 @@ def import_records(layer,records,defaults):
             if position is not None:feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(*position)))
             else:pending+=1
             feature[field_name(feature, 'code')]=unique_code(record['path'],used)
-            feature['photo']=record['path']
             feature['azimuth']=record['azimuth'] if record['azimuth'] is not None else defaults['azimuth']
             feature['fov']=defaults['fov'];feature['distance']=defaults['distance']
-            for name,value in metadata.items():feature[name]=value
+            apply_photo_values(layer, feature, metadata, record['path'])
             feature['distGPS']=gps_distance(position,metadata)
+            feature['in_layout']=1
             feature['vp_status']='positioned' if position is not None else 'needs_pos'
             if not layer.addFeature(feature):raise ValueError(tr('Photo import failed; the batch was rolled back.'))
             count+=1
@@ -80,6 +82,8 @@ class ImportPhotosDialog(QDialog):
         form.addRow(tr('Default FOV (degrees):'),self.fov)
         form.addRow(tr('Default graphic length (m):'),self.distance)
         outer.addLayout(form)
+        self.path_policy = PathPolicy(self)
+        outer.addWidget(self.path_policy)
         note=QLabel(tr('Only true-north EXIF direction can be converted to the layer grid bearing. Magnetic or missing direction uses the default. FOV and graphic length use the defaults.'),self)
         note.setWordWrap(True);outer.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel,self)
@@ -95,8 +99,19 @@ class ImportPhotosDialog(QDialog):
             if gps_position(record['metadata']) is None:self.table.item(row,0).setCheckState(Qt.CheckState.Unchecked)
 
     def values(self):
-        records=[r for row,r in enumerate(self.records) if self.table.item(row,0).checkState()==Qt.CheckState.Checked]
+        records=[dict(r,path=self.path_policy.convert(r['path'],self.layer.source()))
+                 for row,r in enumerate(self.records) if self.table.item(row,0).checkState()==Qt.CheckState.Checked]
         return records,{'azimuth':self.azimuth.value(),'fov':self.fov.value(),'distance':self.distance.value()}
+
+
+    def accept(self):
+        try:
+            self.values()
+        except ValueError as error:
+            QMessageBox.warning(self,tr('Photo viewpoint'),str(error))
+            return
+        self.path_policy.remember()
+        super().accept()
 
 
 class PendingPhotosDock(QDockWidget):
@@ -109,6 +124,9 @@ class PendingPhotosDock(QDockWidget):
         label=QLabel(tr('These records have no geometry. Select an image, then Place on map and click its position. No artificial coordinates are assigned.'),widget)
         label.setWordWrap(True);outer.addWidget(label)
         self.list=QListWidget(widget);outer.addWidget(self.list)
+        self.preview = PendingPreview(widget)
+        outer.addWidget(self.preview)
+        self.list.currentItemChanged.connect(self.update_preview)
         for title,callback in [(tr('Place on map'),self.place),(tr('Delete selected record'),self.delete),(tr('Refresh list'),self.refresh)]:
             button=QPushButton(tr(title),widget);button.clicked.connect(callback);outer.addWidget(button)
         self.setWidget(widget)
@@ -117,15 +135,35 @@ class PendingPhotosDock(QDockWidget):
         self.layer=layer;self.refresh();self.show();self.raise_()
 
     def refresh(self):
+        selected = self.selected_fid()
         self.list.clear()
         if self.layer is None:return
         try:
             from qgis.PyQt.QtWidgets import QListWidgetItem
             for feature in self.layer.getFeatures():
                 if feature.geometry().isEmpty():
-                    item=QListWidgetItem(str(feature[field_name(feature, 'code')])+' — '+Path(str(feature['photo'])).name)
-                    item.setData(Qt.ItemDataRole.UserRole,feature.id());item.setToolTip(str(feature['photo']));self.list.addItem(item)
+                    item=QListWidgetItem(str(feature[field_name(feature, 'code')])+' — '+Path(str(feature[field_name(feature, 'photo_path')])).name)
+                    item.setData(Qt.ItemDataRole.UserRole,feature.id());item.setToolTip(str(feature[field_name(feature, 'photo_path')]));self.list.addItem(item)
+            for row in range(self.list.count()):
+                if self.list.item(row).data(Qt.ItemDataRole.UserRole) == selected:
+                    self.list.setCurrentRow(row)
+                    break
+            if self.list.currentRow() < 0 and self.list.count():
+                self.list.setCurrentRow(0)
         except RuntimeError:self.layer=None
+
+    def update_preview(self, *args):
+        self.preview.clear()
+        fid = self.selected_fid()
+        if self.layer is None or fid is None:
+            return
+        try:
+            feature = self.layer.getFeature(fid)
+            if feature.isValid():
+                reference = feature[field_name(feature, 'photo_path')]
+                self.preview.load(reference if isinstance(reference, str) else '', self.layer.source())
+        except RuntimeError:
+            self.preview.clear()
 
     def selected_fid(self):
         item=self.list.currentItem()

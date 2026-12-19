@@ -3,11 +3,12 @@ from .schema import field_name
 from .i18n import tr
 from .compat import mouse_position
 from qgis.PyQt.QtCore import Qt, QUrl, QSize, QTimer, QEvent, QObject
-from qgis.PyQt.QtGui import QDesktopServices, QImageReader, QPixmap
+from qgis.PyQt.QtGui import QDesktopServices, QImageReader, QPixmap, QFontMetricsF, QTextLayout, QTextOption
 from qgis.PyQt.QtWidgets import QDialog, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QMessageBox, QSizePolicy, QFileDialog, QFrame
 from qgis.core import QgsProject, QgsFeatureRequest, QgsRectangle
 from qgis.gui import QgsMapTool
 from .photo_paths import resolve_photo
+from .path_policy import choose_reference
 
 
 class PreviewDialog(QDialog):
@@ -92,12 +93,15 @@ class PreviewDialog(QDialog):
         if not reader.canRead():
             QMessageBox.warning(self, tr('Prese fotografiche'), tr('Il file scelto non è un’immagine leggibile.'))
             return
+        reference=choose_reference(self,filename,self.layer_source)
+        if reference is None:
+            return
         try:
-            self.change_callback(filename)
+            self.change_callback(reference)
         except (ValueError, RuntimeError) as error:
             QMessageBox.warning(self, tr('Prese fotografiche'), str(error))
             return
-        self.load_reference(filename)
+        self.load_reference(reference)
 
     def fit_image(self):
         if self.pixmap is not None:
@@ -138,6 +142,48 @@ def feature_at(tool, layer, pos):
     return min(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
+def hover_values(feature):
+    """Optional tooltip text, including legacy and Shapefile column names."""
+    def text(key):
+        name=field_name(feature,key)
+        if hasattr(feature,'fields'):
+            index=feature.fields().indexFromName(name)
+            if index<0 or index>=len(feature.attributes()):return ''
+            value=feature.attribute(index)
+        else:
+            value=feature.get(name)
+        return value.strip() if isinstance(value,str) else ''
+    return {key:text(key) for key in ('code','Titolo','descrizione','caption')}
+
+
+def tip_excerpt(text,font,width,max_lines):
+    """Keep map tips within the canvas; full values remain in the info form."""
+    # Qt positions are UTF-16 offsets, which also handles non-BMP characters.
+    prepared=text.replace('\n','\u2028')
+    layout=QTextLayout(prepared,font)
+    option=QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    last=None
+    for index in range(max(1,max_lines)):
+        line=layout.createLine()
+        if not line.isValid():break
+        line.setLineWidth(width)
+        last=line
+    layout.endLayout()
+    if last is None:return ''
+    raw=prepared.encode('utf-16-le')
+    end=last.textStart()+last.textLength()
+    if end*2>=len(raw):return text
+    start=last.textStart()
+    prefix=raw[:start*2].decode('utf-16-le')
+    final=raw[start*2:end*2].decode('utf-16-le').rstrip()+' …'
+    metrics=QFontMetricsF(font)
+    final=metrics.elidedText(final,Qt.TextElideMode.ElideRight,int(width))
+    return (prefix+final).replace('\u2028','\n')
+
+
 class PhotoHover(QObject):
     """Watch the canvas without taking control from the current map tool."""
     def __init__(self, plugin):
@@ -159,9 +205,21 @@ class PhotoHover(QObject):
         contents.setContentsMargins(6, 5, 6, 6)
         self.tip_title = QLabel(self.tip)
         self.tip_title.setTextFormat(Qt.TextFormat.PlainText)
+        self.tip_heading = QLabel(self.tip)
+        self.tip_description = QLabel(self.tip)
+        self.tip_caption = QLabel(self.tip)
+        bold=self.tip_heading.font();bold.setBold(True);self.tip_heading.setFont(bold)
+        for label in (self.tip_title,self.tip_heading,self.tip_description,self.tip_caption):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setMaximumWidth(320)
         self.tip_image = QLabel(self.tip)
+        contents.setSpacing(5)
         contents.addWidget(self.tip_title)
+        contents.addWidget(self.tip_heading)
         contents.addWidget(self.tip_image)
+        contents.addWidget(self.tip_description)
+        contents.addWidget(self.tip_caption)
         self.tip.hide()
         self.plugin.canvas.extentsChanged.connect(self.clear_tip)
 
@@ -173,6 +231,8 @@ class PhotoHover(QObject):
         self.hover_fid = None
         self.tip.hide()
         self.tip_image.clear()
+        for label in (self.tip_title,self.tip_heading,self.tip_description,self.tip_caption):
+            label.clear();label.hide()
         if self.suppressed_layer is not None:
             layer, self.suppressed_layer = self.suppressed_layer, None
             try:
@@ -219,9 +279,9 @@ class PhotoHover(QObject):
             return
         try:
             feature = feature_at(self.hit_tool, self.layer, self.hover_pos)
-            if feature is None or feature.id() != self.hover_fid or not isinstance(feature['photo'], str):
+            if feature is None or feature.id() != self.hover_fid or not isinstance(feature[field_name(feature, 'photo_path')], str):
                 return
-            path, remote = resolve_photo(feature['photo'], QgsProject.instance().fileName(), self.layer.source())
+            path, remote = resolve_photo(feature[field_name(feature, 'photo_path')], QgsProject.instance().fileName(), self.layer.source())
             if remote or not path.is_file():
                 return
             reader = QImageReader(str(path))
@@ -229,12 +289,28 @@ class PhotoHover(QObject):
             size = reader.size()
             if not size.isValid():
                 return
-            if size.width() > 320 or size.height() > 240:
-                reader.setScaledSize(size.scaled(QSize(320, 240), Qt.AspectRatioMode.KeepAspectRatio))
+            viewport=self.plugin.canvas.viewport()
+            available=max(160,viewport.height()-24)
+            image_height=min(240,max(70,available//2))
+            tip_width=min(320,max(100,viewport.width()-28))
+            if size.width() > tip_width or size.height() > image_height:
+                reader.setScaledSize(size.scaled(QSize(tip_width,image_height),Qt.AspectRatioMode.KeepAspectRatio))
             image = reader.read()
             if image.isNull():
                 return
-            self.tip_title.setText(str(feature[field_name(feature, 'code')]))
+            values=hover_values(feature)
+            header_lines=(1 if values['code'] else 0)+(2 if values['Titolo'] else 0)
+            bodies=sum(bool(values[key]) for key in ('descrizione','caption'))
+            line_height=max(1,int(QFontMetricsF(self.tip_title.font()).lineSpacing()))
+            body_lines=max(1,(available-image_height-50-header_lines*line_height)//(line_height*max(1,bodies)))
+            entries=[(self.tip_title,values['code'],1),
+                     (self.tip_heading,values['Titolo'],2),
+                     (self.tip_description,tr('Description: ')+values['descrizione'] if values['descrizione'] else '',body_lines),
+                     (self.tip_caption,tr('Caption: ')+values['caption'] if values['caption'] else '',body_lines)]
+            for label,text,limit in entries:
+                label.setMaximumWidth(tip_width)
+                label.setText(tip_excerpt(text,label.font(),tip_width,limit) if text else '')
+                label.setVisible(bool(text))
             self.tip_image.setPixmap(QPixmap.fromImage(image))
             self.tip.adjustSize()
             viewport = self.plugin.canvas.viewport()
@@ -280,7 +356,7 @@ class PreviewTool(QgsMapTool):
         if feature is None:
             self.plugin.message(tr('Click near a viewpoint.'), True)
             return
-        value = feature['photo']
+        value = feature[field_name(feature, 'photo_path')]
         reference = value if isinstance(value, str) else ''
         dialog = PreviewDialog(self.plugin.iface.mainWindow(), str(feature[field_name(feature, 'code')]),
             reference, QgsProject.instance().fileName(), self.layer.source(),

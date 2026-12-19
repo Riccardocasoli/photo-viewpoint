@@ -25,13 +25,13 @@ from .geometry_utils import direction, aperture, endpoint, valid_fov
 from .photo_dialog import PhotoDialog
 from .photo_preview import PreviewTool, PhotoHover
 from .create_layer_dialog import CreateLayerDialog, create_layer_title, write_dataset
-from .photo_metadata import METADATA_FIELDS, add_metadata_fields, photo_metadata, configure_tracking
+from .photo_metadata import METADATA_FIELDS, add_metadata_fields, photo_metadata, configure_tracking, apply_photo_values, metadata_changes, refresh_changes
 from .import_utils import gps_distance
 
 
 FIELDS = {'code': FIELD_STRING, 'azimuth': FIELD_DOUBLE,
           'fov': FIELD_DOUBLE, 'distance': FIELD_DOUBLE,
-          'photo': FIELD_STRING, 'note': FIELD_STRING}
+          'photo_path': FIELD_STRING, 'note': FIELD_STRING}
 EXPRESSION = '''collect_geometries(
  make_line($geometry, project($geometry, "distance", radians("azimuth"-"fov"/2.0))),
  make_line($geometry, project($geometry, "distance", radians("azimuth"+"fov"/2.0))))'''
@@ -51,14 +51,9 @@ class PhotoPlugin:
         self.toolbar.setObjectName('PreseFotograficheToolbar')
         self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         for text, icon, callback in [
-            (create_layer_title(), 'layer.svg', self.create_layer),
-            (tr('Create viewpoint then link photo'), 'point_to_photo.svg', lambda: self.activate(False)),
-            (tr('Create viewpoints from photos'), 'photo_to_point.svg', self.import_photos),
-            (tr('Photos to position'), 'pending.svg', self.show_pending),
+            (tr('Manage viewpoint layers'), 'layer.svg', self.manage_layers),
             (tr('Modifica presa'), 'edit.svg', lambda: self.activate(True)),
-            (tr('Open photo preview (click a viewpoint)'), 'preview.svg', self.activate_preview),
-            (tr('Apply viewpoint style'), 'style.svg', self.apply_style),
-            (tr('Read photo metadata'), 'metadata.svg', self.read_metadata),
+            (tr('Photos to position'), 'pending.svg', self.show_pending),
         ]:
             action = QAction(QIcon(str(Path(__file__).parent / 'icons' / icon)), text, self.iface.mainWindow())
             action.setToolTip(text)
@@ -156,12 +151,28 @@ class PhotoPlugin:
             self.message(tr('Layout Photos requires a print layout.'), True)
 
     def restore_layout_links(self, *args):
-        from .layout_photos import restore_links
-        restore_links()
+        from .layout_photos import restore_links, compatible
+        try:
+            restore_links()
+        except Exception:
+            logging.getLogger(__name__).exception('Could not restore photo layout links')
+            self.message(tr('Some photo layout links could not be restored. Regenerate them from Layout Photos.'),True)
         for layer in QgsProject.instance().mapLayers().values():
-            if isinstance(layer,QgsVectorLayer) and all(layer.fields().indexFromName(field_name(layer,n))>=0 for n in ('code','photo','azimuth','gps_x','gps_y')):
+            if not compatible(layer):
+                continue
+            try:
                 configure_tracking(layer)
                 configure_table(layer)
+                from .viewpoint_form import configure_form
+                configure_form(layer)
+            except Exception:
+                logging.getLogger(__name__).exception('Could not restore the viewpoint form')
+                try:
+                    from .viewpoint_form import fallback_form
+                    fallback_form(layer)
+                except Exception:
+                    logging.getLogger(__name__).exception('Could not restore the basic attribute form')
+                self.message(tr('The photo form could not be restored. The plugin remains available; use Manage viewpoint layers to configure the form again.'),True)
 
     def show_pending(self):
         try:
@@ -173,12 +184,23 @@ class PhotoPlugin:
             self.pending_dock.bind(layer)
         except ValueError as error:self.message(str(error),True)
 
-    def import_photos(self):
+    def manage_layers(self):
+        from .layer_manager import LayerManager
+        LayerManager(self).exec()
+
+    def import_folder(self):
+        from .layer_manager import FolderImportDialog
+        dialog=FolderImportDialog(self.iface.mainWindow())
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.import_photos(dialog.paths)
+
+    def import_photos(self, paths=None):
         try:
             layer=self.layer()
             self.stop()
-            paths,_=QFileDialog.getOpenFileNames(self.iface.mainWindow(),tr('Select photos to import'),QgsProject.instance().homePath(),
-                tr('Images (*.jpg *.jpeg *.JPG *.JPEG *.tif *.tiff *.TIF *.TIFF *.png *.PNG);;All files (*)'))
+            if paths is None:
+                paths,_=QFileDialog.getOpenFileNames(self.iface.mainWindow(),tr('Select photos to import'),QgsProject.instance().homePath(),
+                    tr('Images (*.jpg *.jpeg *.JPG *.JPEG *.tif *.tiff *.TIF *.TIFF *.png *.PNG);;All files (*)'))
             if not paths:return
             from .import_photos import ImportPhotosDialog,import_records
             dialog=ImportPhotosDialog(self,layer,list(dict.fromkeys(paths)))
@@ -217,19 +239,20 @@ class PhotoPlugin:
                 raise ValueError(tr('Il campo ') + name + tr(' deve essere di tipo Decimale/Double.'))
         return layer
 
-    def create_layer(self):
-        dialog = CreateLayerDialog(self.iface.mainWindow())
+    def create_layer(self, parent=None):
+        dialog = CreateLayerDialog(parent or self.iface.mainWindow())
         if dialog.exec()!=QDialog.DialogCode.Accepted:
             return
         name,crs,driver,path=dialog.values()
         layer = QgsVectorLayer('Point', name, 'memory')
         layer.setCrs(crs)
-        all_fields={'code':FIELD_STRING,'caption':FIELD_STRING,'distGPS':FIELD_DOUBLE,
+        from .compat import FIELD_INT
+        all_fields={'in_layout':FIELD_INT,'code':FIELD_STRING,'caption':FIELD_STRING,'distGPS':FIELD_DOUBLE,'photo_filename':FIELD_STRING,
             **{n:k for n,k in FIELDS.items() if n!='code'},**METADATA_FIELDS,'vp_status':FIELD_STRING}
         fields=[]
         for field_name,kind in all_fields.items():
-            length=caption_length(driver) if field_name=='caption' else 254
-            fields.append(QgsField(field_name,kind,len=length) if kind==FIELD_STRING else QgsField(field_name,kind,len=24,prec=10))
+            length=caption_length(driver) if field_name in ('caption','descrizione','Titolo','photo_path','photo_filename') else 254
+            fields.append(QgsField(field_name,kind,len=length) if kind==FIELD_STRING else QgsField(field_name,kind,len=1) if kind==FIELD_INT else QgsField(field_name,kind,len=24,prec=10))
         if not layer.dataProvider().addAttributes(fields):
             self.message(tr('Cannot create layer fields.'),True);return
         layer.updateFields()
@@ -243,6 +266,8 @@ class PhotoPlugin:
         self.style(layer)
         QgsProject.instance().addMapLayer(layer)
         self.iface.setActiveLayer(layer)
+        from .viewpoint_form import configure_form
+        configure_form(layer)
         status=tr('Temporary layer created. Export its data before closing QGIS.') if driver=='memory' else tr('File layer created. Save the project to preserve its style; save edits as usual.')
         if driver!='memory':
             try:
@@ -255,11 +280,11 @@ class PhotoPlugin:
         from .viewpoint_styles import apply_style
         apply_style(layer,'classic',2.5,True)
 
-    def apply_style(self):
+    def apply_style(self, parent=None):
         try:
             layer=self.layer()
             from .viewpoint_styles import StyleDialog,apply_style,save_portable_style
-            dialog=StyleDialog(self.iface.mainWindow(),layer,lambda:self.english_copy(layer))
+            dialog=StyleDialog(parent or self.iface.mainWindow(),layer,lambda:self.english_copy(layer))
             if dialog.exec()!=QDialog.DialogCode.Accepted:return
             apply_style(layer,dialog.preset.currentData(),dialog.size.value(),dialog.labels.isChecked())
             if dialog.persist.isChecked():self.message(' | '.join(save_portable_style(layer)))
@@ -307,7 +332,7 @@ class PhotoPlugin:
         n = 1
         while 'F%03d' % n in used:
             n += 1
-        dialog = PhotoDialog(self.iface.mainWindow(), 'F%03d' % n, used)
+        dialog = PhotoDialog(self.iface.mainWindow(), 'F%03d' % n, used, layer.source())
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         return dialog.values()
@@ -317,14 +342,14 @@ class PhotoPlugin:
             raise ValueError(tr('La presa non esiste più nel layer.'))
         if layer.readOnly() or (not layer.isEditable() and not layer.startEditing()):
             raise ValueError(tr('Impossibile attivare la modifica del layer.'))
-        index = layer.fields().indexFromName('photo')
+        index = layer.fields().indexFromName(field_name(layer, 'photo_path'))
         if index < 0:
             raise ValueError(tr('Il campo photo non è presente nel layer.'))
         metadata=photo_metadata(layer,reference)
         layer.beginEditCommand(tr('Cambia immagine della presa'))
         try:
             add_metadata_fields(layer)
-            for name,value in dict(metadata,photo=reference).items():
+            for name,value in metadata_changes(layer, layer.getFeature(fid), metadata, reference).items():
                 if not layer.changeAttributeValue(fid,layer.fields().indexFromName(name),value):
                     raise ValueError(tr('Image reference or metadata update failed.'))
             layer.endEditCommand()
@@ -336,15 +361,18 @@ class PhotoPlugin:
     def read_metadata(self):
         try:
             layer=self.layer()
+            from .layer_manager import MetadataOptions
+            options=MetadataOptions(self.iface.mainWindow(),layer.selectedFeatureCount())
+            if options.exec()!=QDialog.DialogCode.Accepted:return
             if layer.readOnly() or (not layer.isEditable() and not layer.startEditing()):
                 raise ValueError(tr('The layer cannot be edited.'))
-            features=list(layer.getSelectedFeatures() if layer.selectedFeatureCount() else layer.getFeatures())
+            features=list(layer.getSelectedFeatures() if options.selected.isChecked() else layer.getFeatures())
             layer.beginEditCommand(tr('Read photo metadata'))
             try:
                 add_metadata_fields(layer)
                 for feature in features:
-                    reference=feature['photo'] if isinstance(feature['photo'],str) else ''
-                    for name,value in photo_metadata(layer,reference).items():
+                    reference=feature[field_name(feature, 'photo_path')] if isinstance(feature[field_name(feature, 'photo_path')],str) else ''
+                    for name,value in refresh_changes(layer, layer.getFeature(feature.id()), photo_metadata(layer,reference), options.replace.isChecked(), options.replace.isChecked() and options.captions.isChecked()).items():
                         if not layer.changeAttributeValue(feature.id(),layer.fields().indexFromName(name),value):
                             raise ValueError(tr('Metadata update failed.'))
                 layer.endEditCommand()
@@ -564,10 +592,9 @@ class PhotoTool(QgsMapTool):
         for name in ('azimuth', 'fov', 'distance'):
             feature[name] = self.state[name]
         feature[field_name(feature, 'code')] = code
-        feature['photo'] = photo
-        for name,value in metadata.items():
-            feature[name]=value
+        apply_photo_values(self.layer, feature, metadata, photo)
         feature['distGPS']=gps_distance(self.state['origin'],metadata)
+        feature['in_layout']=1
         feature['vp_status']='positioned'
         if not self.layer.addFeature(feature):
             raise ValueError(tr('Inserimento fallito. Nessuna presa aggiunta.'))

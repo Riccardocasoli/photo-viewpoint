@@ -5,6 +5,7 @@ No MakerNote/XMP parsing, remote requests or writes to original images.
 import math
 import struct
 from pathlib import Path
+from .title_metadata import jpeg_title, xmp_title, iptc_title
 
 MAX_TIFF = 8*1024*1024
 
@@ -41,6 +42,7 @@ def tiff_payload(path):
 class Tiff:
     def __init__(self,data):
         self.data=data
+        self.raw = {}
         self.order='<' if data[:2]==b'II' else '>' if data[:2]==b'MM' else None
         if self.order is None or self.unpack('H',2)!=42:raise ValueError('Invalid TIFF')
 
@@ -63,6 +65,7 @@ class Tiff:
             start=pos+8 if length<=4 else self.unpack('I',pos+8)
             if start<0 or start+length>len(self.data):continue
             raw=self.data[start:start+length]
+            self.raw[(offset, tag)] = raw
             if kind==2:value=raw.rstrip(b'\0').decode('utf-8','replace').strip()
             elif kind in (1,7):value=raw[0] if n==1 else tuple(raw)
             elif kind in (3,4,9):
@@ -79,6 +82,41 @@ class Tiff:
         return result
 
 
+def exif_text(value, encoding=None):
+    if isinstance(value, str):
+        return value.replace('\x00', '').strip() or None
+    if not isinstance(value, (bytes, tuple, list)):
+        return None
+    raw = bytes(value)
+    try:
+        if encoding:
+            text = raw.decode(encoding)
+        else:
+            try:
+                text = raw.rstrip(b'\x00').decode('utf-8')
+            except UnicodeDecodeError:
+                text = raw.rstrip(b'\x00').decode('latin-1')
+        return text.replace('\x00', '').strip() or None
+    except UnicodeError:
+        return None
+
+
+def user_comment(value, order):
+    if not isinstance(value, (bytes, tuple, list)):
+        return exif_text(value)
+    raw = bytes(value)
+    prefix, data = raw[:8], raw[8:]
+    if prefix == b'UNICODE\x00':
+        encoding = ('utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff'))
+                    else 'utf-16-le' if order == '<' else 'utf-16-be')
+        return exif_text(data, encoding)
+    if prefix == b'ASCII\x00\x00\x00':
+        return exif_text(data)
+    if prefix == b'JIS\x00\x00\x00\x00\x00':
+        return exif_text(data, 'iso2022_jp')
+    return exif_text(data if prefix == b'\x00'*8 else raw)
+
+
 def dms(value,ref,positive,negative,limit):
     if not isinstance(value,tuple) or len(value)!=3 or ref not in (positive,negative):return None
     if not all(isinstance(v,(int,float)) and math.isfinite(v) and v>=0 for v in value):return None
@@ -90,10 +128,18 @@ def dms(value,ref,positive,negative,limit):
 
 def parse_exif(data):
     tiff=Tiff(data)
-    main=tiff.ifd(tiff.unpack('I',4))
+    main_offset = tiff.unpack('I',4)
+    main=tiff.ifd(main_offset)
     exif=tiff.ifd(main.get(0x8769,0))
     gps=tiff.ifd(main.get(0x8825,0))
     out={'exif_stat':'no_gps'}
+    out['Titolo'] = (exif_text(main.get(0x9c9b), 'utf-16-le')
+                     or xmp_title(tiff.raw.get((main_offset, 700), b''))
+                     or iptc_title(tiff.raw.get((main_offset, 33723), b''))
+                     or exif_text(main.get(0x010d)))
+    out['descrizione'] = (exif_text(main.get(0x010e))
+                          or user_comment(exif.get(0x9286), tiff.order)
+                          or exif_text(main.get(0x9c9c), 'utf-16-le'))
     out['exif_date']=exif.get(0x9003) or main.get(0x132)
     out['exif_cam']=' '.join(str(v) for v in [main.get(0x10f),main.get(0x110)] if v) or None
     out['gps_lat']=dms(gps.get(2),gps.get(1),'N','S',90)
@@ -114,7 +160,9 @@ def read_exif(path):
     try:
         if not Path(path).is_file():return {'exif_stat':'unreadable'}
         data=tiff_payload(path)
-        if data is None:return {'exif_stat':'no_exif'}
-        return parse_exif(data)
+        result = {'exif_stat':'no_exif'} if data is None else parse_exif(data)
+        result['Titolo'] = result.get('Titolo') or jpeg_title(path)
+        return result
     except (OSError,ValueError,TypeError,IndexError,struct.error,OverflowError):
         return {'exif_stat':'unreadable'}
+

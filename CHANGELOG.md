@@ -1,3 +1,76 @@
+## 0.9.8 (stable)
+
+- Promoted to stable following maintainer-reported manual testing on QGIS 3.44.19 and QGIS 4.x.
+
+- Apply and persist leader style as soon as the QGIS symbol editor is confirmed.
+- Keep confirmed line changes when closing the frame dialog; frame/background changes still use Apply.
+- Update all associated leaders independently of photo/feature pairing, including duplicated/orphan items.
+- Add title and description columns, safe full-text tooltips and resizable columns to photo selection.
+- Test native width, dash and color controls plus rendered line pixels, immediate acceptance and regeneration.
+
+## 0.9.7 (experimental)
+
+- Open explicit modal dialogs for photo-frame colors and full QGIS leader editing.
+- Separate photo background and caption background, including opacity.
+- Apply caption background immediately and synchronize caption controls on return.
+- Refresh cached layout items and preserve background choices on Generate / Update.
+- Verify actual button clicks and rendered frame/caption pixels, plus style persistence.
+
+## 0.9.6 (experimental)
+
+- Review and confirm writing corrected WGS84 position and true-north direction to JPEG/TIFF EXIF.
+- Back up each original, verify temporary writes, and reject shared or stale image references.
+- Write non-empty layer title and description to EXIF/XMP text tags; preserve existing text for empty fields.
+- Exclude FOV from backfill and preserve UserComment. Rename the command to Update photo EXIF from ViewpointLayer.
+- Choose individual layout photos with the persistent in_layout field (NULL/missing = included).
+- Style photo frames/backgrounds and full QGIS leader symbols; preserve settings on updates.
+
+## 0.9.5 (experimental)
+
+- Show title above the hover image, with description and caption below.
+- Hide empty fields and shorten long text to fit the map canvas.
+- Preserve the viewpoint code and legacy field support.
+
+## 0.9.4 (experimental)
+
+- Offer project-relative or absolute paths for new photo references.
+- Apply the choice once per import batch, including folder imports.
+- Remember the choice in the project; validate unsaved projects and different drives.
+- Preserve existing records and the form startup fixes from 0.9.3.
+
+## 0.9.3 (experimental)
+
+- Keep the toolbar available when a photo form cannot be restored.
+- Fall back to the native attribute form when an owned form is broken.
+- Preserve the importable callback and saved-hook migration from 0.9.2.
+
+## 0.9.2 (experimental)
+
+- Replace transient qgis.utils form aliases with an importable plugin function.
+- Import the module into the embedded interpreter and clear stale initialization code.
+- Migrate compatible saved layers even without GPS fields; preserve unrelated custom forms.
+
+## 0.9.1 (experimental)
+
+- Fix attribute-table initialization before a current feature is bound.
+- Resolve image references against each feature schema, including legacy photo.
+- Clear the preview when selection is empty and recreate invalidated form controllers.
+
+## 0.9.0 (experimental)
+
+- Three toolbar buttons with a central layer manager.
+- Folder import, optionally recursive, with review before record creation.
+- Read embedded EXIF/XMP/IPTC titles into Titolo.
+- Fill-only or confirmed metadata replacement, with separate caption protection.
+- Native Qt Designer attribute form with image preview, zoom, 1:1 and pan.
+
+## 0.8.0 (experimental)
+
+- Add an image preview below the unpositioned-photo list.
+- Read EXIF descriptions and seed empty captions, preserving custom captions.
+- Use photo_path and photo_filename in new layers; retain legacy photo support.
+- Handle Shapefile's abbreviated field names with QGIS aliases.
+
 ## 0.7.8
 
 - First stable release; no functional changes from 0.7.7.

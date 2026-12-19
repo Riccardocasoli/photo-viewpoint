@@ -1,5 +1,6 @@
 """Dialogo dati della presa; non altera layer o geometrie."""
 from .i18n import tr
+from .path_policy import PathPolicy
 from qgis.PyQt.QtWidgets import (
     QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
@@ -7,9 +8,10 @@ from qgis.PyQt.QtWidgets import (
 
 
 class PhotoDialog(QDialog):
-    def __init__(self, parent, proposal, used_codes):
+    def __init__(self, parent, proposal, used_codes, layer_source=''):
         super().__init__(parent)
         self.used_codes = used_codes
+        self.layer_source = layer_source
         self.setWindowTitle(tr('Dati della presa fotografica'))
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
@@ -29,6 +31,8 @@ class PhotoDialog(QDialog):
         form.addRow(tr('Codice / nome:'), self.code_edit)
         form.addRow(tr('Fotografia:'), row)
         layout.addLayout(form)
+        self.path_policy = PathPolicy(self)
+        layout.addWidget(self.path_policy)
         self.error_label = QLabel(self)
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
@@ -49,12 +53,18 @@ class PhotoDialog(QDialog):
             self.photo_edit.setText(filename)
 
     def values(self):
-        return self.code_edit.text().strip(), self.photo_edit.text().strip()
+        return self.code_edit.text().strip(), self.path_policy.convert(self.photo_edit.text().strip(),self.layer_source)
 
     def accept(self):
-        code, _ = self.values()
+        code = self.code_edit.text().strip()
         if not code or code in self.used_codes:
             self.error_label.setText(tr('Inserisci un codice non vuoto e diverso da quelli già presenti.'))
             self.code_edit.setFocus()
             return
+        try:
+            self.values()
+        except ValueError as error:
+            self.error_label.setText(str(error))
+            return
+        self.path_policy.remember()
         super().accept()
